@@ -1,149 +1,173 @@
-# CRM Agent
+# CRM Support Agent
 
-مساعد ذكي لفريق الدعم: تسأله عن التذاكر والعملاء، فيقرا البيانات من PostgreSQL ويرد. ولو طلبت تعديل، بيجهزه ويستنى تأكيدك.
+A customer support CRM with a built-in AI agent. Support staff ask about tickets and customers in plain language. The agent reads live data from PostgreSQL and answers. When they ask for a change, it prepares the change, and nothing runs until a person confirms it.
 
-**الحالة:** واجهة للموظف (مساعد وتذاكر وسجل)، وواجهة للعميل (شكوى ومتابعة). كله بيشتغل على `127.0.0.1` بس، والحسابات التجريبية باسوردها معروف، فما ترفعوش على الإنترنت زي ما هو.
+The user interface is in Arabic (right to left). [اقرأ بالعربي](README.ar.md)
 
-## التشغيل
+## Features
 
-محتاج Docker Desktop و Node.js 22.18 أو أحدث (أو 24.11 أو أحدث).
+**For customers**
 
-من الفولدر الرئيسي:
+- Send a complaint without an account.
+- Follow its status with a random tracking code.
 
+**For support staff**
+
+- Ask questions such as "Which tickets does nobody handle?" or "Summarize Karim's ticket".
+- Change a ticket's status, assign it, or save a reply draft, each with a confirmation slip.
+- See every step that the agent took to reach an answer.
+
+**For admins**
+
+- Assign any ticket to any employee.
+- Review a log of all questions, with tool calls, results, duration and token usage.
+
+## Tech stack
+
+| Part | Tools |
+|---|---|
+| Backend | NestJS 12, TypeScript, Zod |
+| Database | PostgreSQL 16, Prisma 7 |
+| Frontend | Next.js 16, React 19 |
+| AI | OpenAI Responses API, with Groq (`gpt-oss-120b`) by default |
+| Tests | Vitest, Supertest |
+
+## How it works
+
+```mermaid
+flowchart TD
+  C[Customer] -->|sends a complaint| W[Next.js]
+  S[Support staff] -->|asks a question| W
+  W --> B[NestJS API]
+  B --> A[Agent loop]
+  A <-->|tool request and result| M[Language model]
+  A -->|reads| D[(PostgreSQL)]
+  A -->|prepares a change| P[Pending action]
+  S -->|confirms| P
+  P -->|runs after a second check| D
 ```
+
+1. The agent picks one skill: a short Markdown file with the steps for that kind of task.
+2. The model answers, or asks for a tool. The backend runs the tool and returns the result.
+3. This repeats, up to 6 times, until the model has an answer.
+
+The model has no tool that changes a ticket. It can only create a pending action, so a misleading instruction inside a customer's message cannot change a ticket by itself.
+
+## Security
+
+- **Human approval:** each change needs a confirmation and expires after 10 minutes. Permissions are checked when it is prepared and again when it runs.
+- **Safe concurrency:** a change runs only once, and only if the ticket has not been changed since it was prepared.
+- **Roles:** staff can change only their own tickets. Admins can change any ticket.
+- **Sessions:** the browser keeps the token in an httpOnly cookie. Passwords are hashed with scrypt.
+- **Public pages:** customers use random codes, not ticket numbers, and requests are rate limited.
+
+## Getting started
+
+You need [Docker Desktop](https://www.docker.com/products/docker-desktop/), Node.js 22.18 or later, and a free API key from [Groq](https://console.groq.com/keys).
+
+**1. Start the database**
+
+```bash
 docker compose up -d
+```
+
+**2. Set up the backend**
+
+```bash
 cd backend
-copy .env.example .env
+cp .env.example .env
 ```
 
-اعمل مفتاح مجاني من https://console.groq.com/keys وحطه في `OPENAI_API_KEY` جوه `backend/.env`. وللـ `JWT_SECRET` شغّل الأمر ده، والصق السطر اللي يطلع في نفس الملف:
+On the Windows command prompt, use `copy` instead of `cp`.
 
-```
+Create a secret for the login sessions:
+
+```bash
 node -e "console.log('JWT_SECRET=' + crypto.randomUUID() + crypto.randomUUID())"
 ```
 
-وبعدين:
+In `backend/.env`, replace the `JWT_SECRET` line with the output, and put your Groq key in `OPENAI_API_KEY`. Then run:
 
-```
+```bash
 npm install
 npm run db:deploy
 npm run db:seed
 npm run start:dev
 ```
 
-وفي terminal تاني، من الفولدر الرئيسي:
+**3. Start the frontend** in a second terminal, from the project folder
 
-```
+```bash
 cd frontend
 npm install
 npm run dev
 ```
 
-افتح http://127.0.0.1:3000 وادخل بأي حساب من اللي تحت.
+**4. Open the app**
 
-لو عايز تجرب الـ API من غير الواجهة: `backend/requests.http` في VS Code بإضافة REST Client.
+- Staff: http://127.0.0.1:3000
+- Customers: http://127.0.0.1:3000/support
 
-## الحسابات التجريبية
+### Demo accounts
 
-الباسورد للكل: `demo1234`
+The password for all of them is `demo1234`.
 
-| الإيميل | الصلاحية | يقدر يعدّل إيه |
-|---|---|---|
-| sara@example.com | AGENT | تذاكره بس، ويستلم لنفسه تذكرة محدش ماسكها |
-| omar@example.com | AGENT | نفس الكلام |
-| admin@example.com | ADMIN | أي تذكرة |
-
-الكل يقدر يقرا كل التذاكر. القواعد كلها في `src/actions/permissions.ts`.
-
-## الـ API
-
-كله محتاج `Authorization: Bearer <accessToken>` ما عدا الـ login و `/support`. الجلسة مدتها 8 ساعات.
-
-| الطلب | بيعمل إيه |
+| Email | Role |
 |---|---|
-| `POST /auth/login` | يرجع `accessToken` |
-| `POST /support/tickets` | عميل يبعت شكوى، ويرجعله `code`. 5 في الساعة |
-| `GET /support/tickets/:code` | العميل يتابع شكوته |
-| `GET /auth/me` | إنت مين |
-| `POST /agent/chat` | كلم الـ agent |
-| `GET /conversations` و `GET /conversations/:sessionId` | محادثاتي، وتفاصيل واحدة |
-| `GET /tickets?status=OPEN` | التذاكر |
-| `GET /logs?status=FAILED` | السجل. الموظف بيشوف أسئلته بس، والـ admin الكل |
-| `GET /actions` | التعديلات اللي مستنية تأكيدك |
-| `POST /actions/:id/confirm` | نفّذ التعديل |
-| `POST /actions/:id/cancel` | الغيه |
+| `sara@example.com` | Agent |
+| `omar@example.com` | Agent |
+| `admin@example.com` | Admin |
 
-## ناحية العميل
+## Agent tools
 
-- http://127.0.0.1:3000/support يبعت منها شكوى.
-- http://127.0.0.1:3000/support/track يتابعها بالكود.
+| Tool | Type |
+|---|---|
+| `get_ticket`, `list_tickets` | Read |
+| `search_customers`, `get_customer_history` | Read |
+| `get_user`, `list_users` | Read |
+| `update_ticket_status`, `assign_ticket`, `save_reply_draft` | Prepare a change that needs confirmation |
 
-الشكوى بتتحول لصف في `Ticket` حالته `OPEN` ومن غير موظف. لو الإيميل موجود في `Customer` بتتربط بيه، ولو جديد بيتضاف. الإيميل مش متأكد منه، فالفورم عمره ما بيغير بيانات عميل موجود.
+To add a read tool, add one `defineTool` call in `backend/src/tools/tool-registry.service.ts`. The agent loop does not change.
 
-حد الإرسال بيتصفّر لما تعيد تشغيل الـ backend. ولأن الطلبات كلها بتوصل للـ backend من سيرفر Next، الحد ده وحد الـ login مشتركين بين كل الناس. ده مناسب لجهازك، ولازم يتغير قبل النشر.
-
-## التعديل بتأكيد
-
-1. تطلب من الـ agent "اقفل تذكرة 1".
-2. الـ tool تراجع صلاحيتك وتسجل صف في `PendingAction`. التذكرة لسه ما اتغيرتش.
-3. الرد فيه `pendingActions` ومعاه `id`.
-4. إنت تبعت confirm. السيرفر يراجع الصلاحية تاني، ويتأكد إن محدش غيّر التذكرة، وبعدها ينفذ.
-
-الموديل مالوش أي tool بتنفذ، فمهما اتقاله مش هيقدر يعدّل لوحده. التعديل بينتهي بعد 10 دقايق.
-
-## الواجهة
+## Project structure
 
 ```
-المتصفح  ->  سيرفر Next (127.0.0.1:3000)  ->  الـ backend (127.0.0.1:4000)
+backend/
+  prisma/            schema, migrations and demo data
+  skills/            instructions for each kind of task
+  src/agent/         agent loop
+  src/tools/         tool definitions
+  src/actions/       pending changes, confirmation and permissions
+  src/llm/           model provider
+  src/memory/        conversation history
+  src/logs/          record of each run
+  src/support/       public complaint and tracking endpoints
+frontend/
+  src/app/(desk)/    staff pages: chat, tickets and logs
+  src/app/support/   customer pages
 ```
 
-- الـ token محفوظ في cookie من نوع httpOnly، فالـ JavaScript في المتصفح ما يقدرش يقراه.
-- الصفحات بتقرا البيانات من جوه السيرفر: `src/lib/backend.ts`.
-- الموظف من المتصفح بيبعت 3 طلبات بس (شات، تأكيد، إلغاء) عن طريق `src/app/api/backend`، والعميل طلب واحد عن طريق `src/app/api/support`.
-- أهم ملفين: `src/components/chat.tsx` و `src/components/action-slip.tsx`.
-- لو الـ backend على عنوان تاني، حط `BACKEND_URL` في `frontend/.env.local`.
+## Tests
 
-## السجل
+From the `backend` folder:
 
-كل سؤال بيتسجل في جدول `AgentRun` حتى لو فشل: الـ tools اللي اتنادت، ومدخلاتها، ونتيجتها (أول 2000 حرف)، والوقت، والـ tokens. الجدول فيه بيانات عملاء، فلو المشروع هيتستخدم فعلًا لازم تحدد مدة ويتمسح بعدها.
-
-## الطلب ماشي إزاي؟
-
-```
-POST /agent/chat
-  auth.guard            يتأكد إنت مين
-  agent.controller      يراجع المدخلات
-  agent.service         الـ loop
-    memory.service      يجيب المحادثة القديمة
-    llm.service         يختار skill مرة واحدة
-    [ يتكرر 6 مرات بالكتير ]
-      llm.service       الموديل يرد، أو يطلب tool
-      tool-registry     إحنا ننفذ الـ tool ونرجعله النتيجة
-    memory.service      يحفظ الكل مرة واحدة
+```bash
+npm test
+npm run test:e2e
 ```
 
-اقرا الكود بالترتيب ده: `agent.service.ts`، `tool-registry.service.ts`، `tool.ts`، `llm.service.ts`، `memory.service.ts`.
+The end-to-end tests need the database to be running. Both suites use a fake model, so they need no API key and cost nothing.
 
-الـ `steps` في الرد بتوريك الـ agent نادى أنهي tool وبأنهي مدخلات.
+## Limitations
 
-## إضافات
+This project is made to run on a local machine, and it is not ready for production.
 
-- **Tool جديدة:** ضيف `defineTool` في `src/tools/tool-registry.service.ts`.
-- **Tool بتعدّل:** ضيف نوعها في `action-payload.ts`، وقاعدتها في `permissions.ts`، وتنفيذها في `actions.service.ts`.
-- **Skill جديدة:** ضيف ملف `.md` في `backend/skills` وفوقه `name` و `description`، وأعد التشغيل.
+- The demo accounts have a public password.
+- The login and complaint rate limits are shared by all visitors, because every request reaches the API through the Next.js server.
+- Customers' email addresses are not verified, and no emails are sent.
+- Logs contain customer data and are not deleted automatically.
+- Ticket data that the agent reads is sent to the model provider.
 
-## الاختبارات
+## Credits
 
-```
-npm test            من غير DB ومن غير OpenAI
-npm run test:e2e    محتاج الـ DB شغالة. بيعمل بيانات خاصة بيه وبيمسحها
-```
-
-الاتنين بيستخدموا موديل وهمي، فمفيش تكلفة.
-
-## ملاحظات
-
-- بيانات التذاكر اللي الـ agent بيقراها بتتبعت لمزود الموديل (Groq أو OpenAI). استخدم بيانات تجريبية في التطوير.
-- المزود والموديل بيتغيروا من `OPENAI_BASE_URL` و `OPENAI_MODEL`. غيّر المفتاح معاهم، وابدأ محادثة جديدة.
-- الموديل لازم يدعم tools و structured outputs و reasoning effort بقيمة `low` (ومع OpenAI كمان `none`).
-- `npm run db:studio` بيفتح الجداول في المتصفح.
+The idea was inspired by [ai-agent-course](https://github.com/AmrLotfy/ai-agent-course) by Amr Lotfy. The code in this repository was written separately.
