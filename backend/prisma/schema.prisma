@@ -1,0 +1,156 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum UserRole {
+  AGENT
+  ADMIN
+}
+
+enum RunStatus {
+  OK
+  GAVE_UP
+  FAILED
+}
+
+enum ActionStatus {
+  PENDING
+  EXECUTED
+  CANCELLED
+}
+
+// موظف في الشركة. من غير passwordHash مش هيقدر يسجل دخول.
+model User {
+  id             Int             @id @default(autoincrement())
+  name           String
+  email          String          @unique
+  passwordHash   String?
+  role           UserRole        @default(AGENT)
+  tickets        Ticket[]
+  conversations  Conversation[]
+  replyDrafts    ReplyDraft[]
+  pendingActions PendingAction[]
+  agentRuns      AgentRun[]
+}
+
+model Customer {
+  id      Int      @id @default(autoincrement())
+  name    String
+  email   String   @unique
+  company String?
+  tickets Ticket[]
+}
+
+model Ticket {
+  id             Int            @id @default(autoincrement())
+  // كود عشوائي للعميل يتابع بيه، بدل رقم التذكرة اللي سهل يتخمن
+  publicCode     String         @unique
+  subject        String
+  description    String
+  status         TicketStatus   @default(OPEN)
+  priority       TicketPriority @default(MEDIUM)
+  customerId     Int
+  assignedUserId Int?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  customer       Customer       @relation(fields: [customerId], references: [id])
+  assignedUser   User?          @relation(fields: [assignedUserId], references: [id])
+  replyDrafts    ReplyDraft[]
+
+  @@index([status])
+  @@index([customerId])
+  @@index([assignedUserId])
+}
+
+model Conversation {
+  id        Int                   @id @default(autoincrement())
+  sessionId String                @unique
+  userId    Int
+  createdAt DateTime              @default(now())
+  user      User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages  ConversationMessage[]
+
+  @@index([userId])
+}
+
+// كل صف = عنصر واحد من المحادثة: رسالة، أو طلب tool، أو نتيجة tool
+model ConversationMessage {
+  id             Int          @id @default(autoincrement())
+  conversationId Int
+  payload        Json
+  createdAt      DateTime     @default(now())
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, id])
+}
+
+// مسودة رد على العميل. مش بتتبعت لحد.
+model ReplyDraft {
+  id        Int      @id @default(autoincrement())
+  ticketId  Int
+  authorId  Int
+  body      String
+  createdAt DateTime @default(now())
+  ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  author    User     @relation(fields: [authorId], references: [id])
+
+  @@index([ticketId])
+}
+
+// تعديل الـ agent جهزه ومستني المستخدم يأكده
+model PendingAction {
+  id        String       @id @default(uuid())
+  userId    Int
+  sessionId String
+  summary   String
+  payload   Json
+  status    ActionStatus @default(PENDING)
+  createdAt DateTime     @default(now())
+  expiresAt DateTime
+  decidedAt DateTime?
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, sessionId])
+}
+
+// سجل: صف لكل سؤال اتبعت للـ agent، سواء نجح أو فشل
+model AgentRun {
+  id           Int       @id @default(autoincrement())
+  userId       Int
+  sessionId    String
+  question     String
+  skill        String?
+  status       RunStatus
+  error        String?
+  // كل tool: اسمها، ومدخلاتها، ونتيجتها، ومدتها
+  steps        Json
+  llmCalls     Int
+  inputTokens  Int
+  outputTokens Int
+  durationMs   Int
+  createdAt    DateTime  @default(now())
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, id])
+  @@index([createdAt])
+}

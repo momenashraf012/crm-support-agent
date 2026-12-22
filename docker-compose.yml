@@ -1,0 +1,21 @@
+# قاعدة البيانات للتطوير على جهازك بس.
+# 5433 عشان ما تتعارضش مع PostgreSQL لو متسطب عندك على 5432.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: crm_agent
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - crm_agent_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d crm_agent"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  crm_agent_data:

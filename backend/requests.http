@@ -1,0 +1,45 @@
+@base = http://127.0.0.1:4000
+
+### 1) الـ login. شغّله الأول. غيّر الإيميل لـ omar أو admin وجرّب الفرق
+# @name login
+POST {{base}}/auth/login
+Content-Type: application/json
+
+{ "email": "sara@example.com", "password": "demo1234" }
+
+### 2) قراءة: تذاكري
+POST {{base}}/agent/chat
+Authorization: Bearer {{login.response.body.accessToken}}
+Content-Type: application/json
+
+{ "message": "إيه التذاكر اللي عندي؟" }
+
+### 3) طلب تعديل: مش هيتنفذ، هيستنى تأكيدك
+# @name change
+POST {{base}}/agent/chat
+Authorization: Bearer {{login.response.body.accessToken}}
+Content-Type: application/json
+
+{ "message": "خلي حالة تذكرة 1 تم الحل" }
+
+### 4) تأكيد التعديل
+POST {{base}}/actions/{{change.response.body.pendingActions[0].id}}/confirm
+Authorization: Bearer {{login.response.body.accessToken}}
+
+### 5) اسأله اتنفذ ولا لأ، في نفس المحادثة
+POST {{base}}/agent/chat
+Authorization: Bearer {{login.response.body.accessToken}}
+Content-Type: application/json
+
+{ "message": "اتنفذ؟", "sessionId": "{{change.response.body.sessionId}}" }
+
+### 6) ممنوع: تذكرة 2 مع Omar، فـ Sara مش هتقدر تعدلها
+POST {{base}}/agent/chat
+Authorization: Bearer {{login.response.body.accessToken}}
+Content-Type: application/json
+
+{ "message": "اقفل تذكرة 2" }
+
+### 7) كل التعديلات اللي مستنية تأكيدي
+GET {{base}}/actions
+Authorization: Bearer {{login.response.body.accessToken}}
